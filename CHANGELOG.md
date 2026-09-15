@@ -3,6 +3,33 @@
 Tout changement notable est documenté ici. Format inspiré de Keep a Changelog,
 versionnage SemVer.
 
+## [0.3.0] - 2026-09-15
+
+### Ajouté
+- `mcp-auth::filestore` : pont READ-ONLY vers `etat.json` des `MagasinOAuth`
+  Python (transition : Python = authorization server / control-plane et
+  source de vérité, Rust = data-plane). `FileStore` (résolveur opaque :
+  existence + `expire_a` futur strict, portées retournées telles quelles,
+  `expected_resource` optionnel) + `ChainedResolver` (mémoire OU fichier ;
+  sans fichier = comportement v0.2 inchangé).
+- `mcp-gateway` : `build_gateway_with_jwt_and_filestore` +
+  `config::filestore_mount` (`<P>_OAUTH_ETAT` / `<P>_OAUTH_EXPECTED_RESOURCE`),
+  `build_gateway` / `build_gateway_with_jwt` inchangés (pont désactivé).
+- 13 tests nouveaux (positifs/négatifs, corruption, expiration, portées,
+  révocation immédiate sans cache, concurrence lecture/écriture atomique,
+  parité `resource` vault vs passerelles, passerelle E2E) : 67 tests verts.
+
+### Notes (parité constatée, voir `MIGRATING.md §6`)
+- Lecture à chaque requête, jamais de cache (révocation/rotation visible dès
+  la requête suivante) ; jamais d'écriture (ni `etat.json`, ni `.lock`) ;
+  fail-closed (absent/corrompu/incohérent = 401) ; aucun jeton en log
+  (`Debug` redacté, aucun jeton stocké).
+- `resource` : les 5 passerelles Python ne contrôlent rien
+  (`BearerAuthBackend` sans `resource_server_url`) → `expected_resource`
+  vide ; seul le vault exige l'égalité (parité `AuthSettings`).
+- Les jetons opaques n'embarquent ni `iss` ni `aud` : l'isolation par service
+  vient du chemin `etat.json` configuré par service.
+
 ## [0.2.0] - 2026-09-15
 
 ### Ajouté

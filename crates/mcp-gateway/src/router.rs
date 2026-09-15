@@ -10,6 +10,7 @@ use axum::{middleware, routing::get, Router};
 
 use mcp_auth::{
     bearer::{bearer_middleware, BearerState, StaticBearer},
+    filestore::{ChainedResolver, FileStore},
     jwt::{JwtConfig, JwtVerifier},
     oauth::{auth_router, protected_resource_router, MemoryStore, OAuthConfig, OAuthState},
     policy::ToolPolicy,
@@ -35,7 +36,7 @@ pub struct GatewaySpec {
 
 /// Construit le routeur complet de la passerelle (sans JWT, comportement v0.1).
 pub fn build_gateway(spec: GatewaySpec) -> Result<Router, mcp_core::error::Error> {
-    build_gateway_with_jwt(spec, None)
+    build_gateway_full(spec, None, None)
 }
 
 /// Construit le routeur avec JWT HS256 optionnel (coexistence).
@@ -45,10 +46,61 @@ pub fn build_gateway_with_jwt(
     spec: GatewaySpec,
     jwt: Option<JwtConfig>,
 ) -> Result<Router, mcp_core::error::Error> {
+    build_gateway_full(spec, jwt, None)
+}
+
+/// Construit le routeur avec JWT optionnel + pont fichier optionnel
+/// (sessions OAuth Python existantes acceptées sans re-consentement).
+/// `mount` = `None` (ou `etat_path` vide) → strictement identique à
+/// [`build_gateway_with_jwt`].
+pub fn build_gateway_with_jwt_and_filestore(
+    spec: GatewaySpec,
+    jwt: Option<JwtConfig>,
+    mount: Option<FileStoreMount>,
+) -> Result<Router, mcp_core::error::Error> {
+    build_gateway_full(spec, jwt, mount)
+}
+
+/// Montage optionnel du pont fichier (transition : Python = authorization
+/// server / control-plane et source de vérité des magasins, Rust = data-plane).
+/// `etat_path` vide ou absent = pont désactivé (comportement v0.2 inchangé).
+#[derive(Debug, Clone, Default)]
+pub struct FileStoreMount {
+    /// Chemin absolu de `etat.json` (ex. `/opt/calendar-mcp/oauth/etat.json`).
+    pub etat_path: String,
+    /// `Some(url)` = exige `resource` égale (parité vault) ;
+    /// `None` = aucun contrôle `resource` (parité des 5 passerelles).
+    pub expected_resource: Option<String>,
+}
+
+fn build_gateway_full(
+    spec: GatewaySpec,
+    jwt: Option<JwtConfig>,
+    mount: Option<FileStoreMount>,
+) -> Result<Router, mcp_core::error::Error> {
     let store = Arc::new(MemoryStore::default());
+    let file = mount.filter(|m| !m.etat_path.trim().is_empty()).map(|m| {
+        let fs = FileStore::new(&m.etat_path);
+        let fs = match m.expected_resource {
+            Some(r) if !r.trim().is_empty() => fs.with_expected_resource(r),
+            _ => fs,
+        };
+        Arc::new(fs)
+    });
+    if let Some(f) = &file {
+        // Fichier absent au boot = pont quand même monté, fail-closed par
+        // requête (le magasin naît à la première émission Python) ; une erreur
+        // réelle d'accès est journalisée sans empêcher le Bearer statique.
+        if std::fs::metadata(f.etat_path()).is_ok() {
+            tracing::info!("pont fichier OAuth (read-only) monte");
+        } else {
+            tracing::warn!("pont fichier OAuth illisible au boot (fail-closed par requete)");
+        }
+    }
+    let chained = Arc::new(ChainedResolver::new(Arc::clone(&store), file));
     let oauth_state = OAuthState {
         config: Arc::new(spec.oauth.clone()),
-        store: Arc::clone(&store),
+        store,
     };
     let resource_metadata_url = format!(
         "{}/.well-known/oauth-protected-resource",
@@ -67,7 +119,7 @@ pub fn build_gateway_with_jwt(
             &spec.static_client_id,
             &spec.static_token_scopes,
         ),
-        store,
+        chained,
         verifier,
         spec.required_scopes.clone(),
         resource_metadata_url,
@@ -87,7 +139,7 @@ pub fn build_gateway_with_jwt(
                 .delete(mcp_handler)
                 .route_layer(middleware::from_fn_with_state(
                     bearer_state,
-                    bearer_middleware::<MemoryStore>,
+                    bearer_middleware::<ChainedResolver>,
                 )),
         )
         .with_state(mcp_state);
@@ -214,6 +266,104 @@ mod tests {
         let bytes = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
         let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(v["error"]["code"], -32000);
+    }
+
+    #[tokio::test]
+    async fn filestore_bridge_accepts_python_session_without_reconsent() {
+        // `etat.json` synthétique au format exact `MagasinOAuth` (fixture, jamais prod).
+        let dir = std::env::temp_dir().join(format!(
+            "mcp-gw-filestore-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let etat = dir.join("etat.json");
+        let tok = "synthetique-pont-fichier-012345678901";
+        let doc = serde_json::json!({
+            "demandes": {}, "codes": {},
+            "acces": { tok: {
+                "jeton": tok, "client_id": "client-synth",
+                "scopes": ["t:lecture"], "resource": serde_json::Value::Null,
+                "expire_a": 9_999_999_999i64 } },
+            "rafraichissements": {},
+        });
+        std::fs::write(&etat, doc.to_string()).unwrap();
+        let app = build_gateway_with_jwt_and_filestore(
+            test_spec(),
+            None,
+            Some(FileStoreMount {
+                etat_path: etat.to_string_lossy().to_string(),
+                expected_resource: None,
+            }),
+        )
+        .unwrap();
+        // Jeton "Python existant" : auth OK → refus local -32000 (pas 401).
+        let res = app
+            .oneshot(
+                Request::post("/mcp")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"outil-x"}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["code"], -32000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn filestore_absent_is_fail_closed_but_static_still_works() {
+        let app = build_gateway_with_jwt_and_filestore(
+            test_spec(),
+            None,
+            Some(FileStoreMount {
+                etat_path: "/chemin/inexistant/etat.json".to_string(),
+                expected_resource: None,
+            }),
+        )
+        .unwrap();
+        // Opaque inconnu → 401 (fichier absent = fail-closed).
+        let res = app
+            .oneshot(
+                Request::post("/mcp")
+                    .header("authorization", "Bearer inconnu-synth-0123456789abcdef")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        // Bearer statique toujours accepté (pont absent ne casse rien).
+        let app = build_gateway_with_jwt_and_filestore(
+            test_spec(),
+            None,
+            Some(FileStoreMount {
+                etat_path: "/chemin/inexistant/etat.json".to_string(),
+                expected_resource: None,
+            }),
+        )
+        .unwrap();
+        let res = app
+            .oneshot(
+                Request::post("/mcp")
+                    .header("authorization", format!("Bearer {}", "x".repeat(32)))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"outil-x"}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
     }
 
     #[tokio::test]

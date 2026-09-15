@@ -86,3 +86,37 @@ Compatible ascendant : sans changement, le comportement est v0.1
      les deux refusent, 403 est plus précis).
 4. Vérifier : `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
    `cargo test --workspace`, diff contrat zéro canary vs prod, 401 fail-closed.
+
+## 6. Migrer v0.2.0 → v0.3.0 (pont fichier OAuth, transition sans re-consentement)
+
+Compatible ascendant : sans changement, le comportement est v0.2
+(pont désactivé, opaque-mémoire + statique [+ JWT si câblé]).
+
+Contexte : les 6 services opaques (calendar, tasks, vault, github, orch,
+astra) stockent leurs jetons dans `etat.json` via `MagasinOAuth` (flock +
+atomique, format commun — seules portées/chemins/noms clients diffèrent).
+Python reste authorization server / control-plane ; Rust sert le data-plane
+et accepte les sessions existantes via ce pont READ-ONLY.
+
+1. Monter la dépendance à `version = "0.3.0"` (ou `rev`/`tag v0.3.0`).
+2. Câbler le pont (exemple passerelle, sans contrôle `resource`) :
+   ```rust
+   let jwt = mcp_gateway::config::jwt_config(&env); // None = désactivé
+   let mount = mcp_gateway::config::filestore_mount(&env); // None = désactivé
+   let app = mcp_gateway::router::build_gateway_with_jwt_and_filestore(spec, jwt, mount)?;
+   ```
+   Variables : `<P>_OAUTH_ETAT` (chemin absolu `etat.json`, vide = désactivé),
+   `<P>_OAUTH_EXPECTED_RESOURCE` (vide = aucun contrôle, parité passerelles ;
+   posé = exige `resource` égale, parité vault).
+3. Règles d'exploitation (obligatoires) :
+   - le binaire Rust tourne sous le MÊME utilisateur UNIX que le Python
+     (fichiers `0600`) — sinon fail-closed (401 partout), jamais contourné ;
+   - nginx : seul le plan données (`/x/mcp`) bascule vers Rust ; TOUT le plan
+     OAuth (`/oauth/x/*`, PRM, AS) reste sur Python (DCR/refresh/consentement
+     intacts) ;
+   - le pont ne prend jamais le verrou `flock` et n'écrit jamais ;
+     lecture à chaque requête (aucun jeton révoqué accepté).
+4. Vérifier : `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+   `cargo test --workspace`, interop live accept/reject SANS afficher de jeton
+   (script éphémère côté VPS, supprimé après : seul le verdict transite),
+   diff contrat zéro, 401 fail-closed, rollback nginx prêt.

@@ -10,6 +10,7 @@
 
 pub mod bearer;
 pub mod consent;
+pub mod filestore;
 pub mod jwt;
 pub mod oauth;
 pub mod policy;

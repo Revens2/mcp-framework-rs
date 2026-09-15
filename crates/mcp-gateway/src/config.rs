@@ -6,10 +6,15 @@
 //! les portées connues, défaut = lecture), `<P>_CONSENT_HASH` (empreinte PBKDF2),
 //! `<P>_JWT_SECRET` (vide = JWT désactivé, sinon ≥ 32, jamais loggé),
 //! `<P>_JWT_ISSUER` (défaut = `<P>_ISSUER`), `<P>_JWT_AUDIENCE` (vide = JWT
-//! désactivé même si secret posé, fail-closed explicite).
+//! désactivé même si secret posé, fail-closed explicite),
+//! `<P>_OAUTH_ETAT` (chemin `etat.json` Python, vide = pont fichier désactivé),
+//! `<P>_OAUTH_EXPECTED_RESOURCE` (vide = aucun contrôle `resource`, parité
+//! passerelles ; posé = exige `resource` égale, parité vault).
 
 use mcp_core::config as env;
 use mcp_core::error::Error;
+
+use crate::router::FileStoreMount;
 
 /// Configuration résolue d'une passerelle.
 #[derive(Debug, Clone)]
@@ -26,6 +31,11 @@ pub struct GatewayEnv {
     pub jwt_issuer: String,
     /// Audience JWT attendue (vide = JWT désactivé).
     pub jwt_audience: String,
+    /// Chemin `etat.json` du magasin Python (vide = pont fichier désactivé).
+    /// Jamais loggé comme valeur secrète (chemin seul, pas de jeton).
+    pub oauth_etat: String,
+    /// `resource` exigée pour les opaques (vide = aucun contrôle).
+    pub oauth_expected_resource: String,
 }
 
 /// Résout l'environnement pour un préfixe (ex. `"CALENDAR_MCP"`).
@@ -60,6 +70,8 @@ pub fn from_prefix(
     }
     let jwt_issuer = env::optional(&format!("{prefix}_JWT_ISSUER"), &issuer);
     let jwt_audience = env::optional(&format!("{prefix}_JWT_AUDIENCE"), "");
+    let oauth_etat = env::optional(&format!("{prefix}_OAUTH_ETAT"), "");
+    let oauth_expected_resource = env::optional(&format!("{prefix}_OAUTH_EXPECTED_RESOURCE"), "");
     Ok(GatewayEnv {
         issuer,
         upstream,
@@ -70,6 +82,8 @@ pub fn from_prefix(
         jwt_secret,
         jwt_issuer,
         jwt_audience,
+        oauth_etat,
+        oauth_expected_resource,
     })
 }
 
@@ -82,6 +96,23 @@ pub fn jwt_config(env: &GatewayEnv) -> Option<mcp_auth::jwt::JwtConfig> {
         secret: env.jwt_secret.clone(),
         issuer: env.jwt_issuer.clone(),
         audience: env.jwt_audience.clone(),
+    })
+}
+
+/// Construit le montage du pont fichier (`None` = désactivé : `etat` vide).
+/// `resource` vide = aucun contrôle `resource` (parité passerelles).
+pub fn filestore_mount(env: &GatewayEnv) -> Option<FileStoreMount> {
+    if env.oauth_etat.trim().is_empty() {
+        return None;
+    }
+    let expected = env.oauth_expected_resource.trim();
+    Some(FileStoreMount {
+        etat_path: env.oauth_etat.trim().to_string(),
+        expected_resource: if expected.is_empty() {
+            None
+        } else {
+            Some(expected.to_string())
+        },
     })
 }
 
@@ -123,6 +154,39 @@ mod tests {
             "JWT_MCP_UPSTREAM",
             "JWT_MCP_JWT_SECRET",
             "JWT_MCP_JWT_AUDIENCE",
+        ] {
+            std::env::remove_var(v);
+        }
+    }
+
+    #[test]
+    fn filestore_mount_disabled_by_default() {
+        std::env::set_var("FSM_MCP_ISSUER", "https://mymcps.example/oauth/t");
+        std::env::set_var("FSM_MCP_UPSTREAM", "http://127.0.0.1:3000");
+        std::env::remove_var("FSM_MCP_OAUTH_ETAT");
+        std::env::remove_var("FSM_MCP_OAUTH_EXPECTED_RESOURCE");
+        let env = from_prefix("FSM_MCP", 8790, "t:lecture", &["t:lecture"]).unwrap();
+        assert!(filestore_mount(&env).is_none());
+        std::env::set_var("FSM_MCP_OAUTH_ETAT", "/opt/t/oauth/etat.json");
+        let env = from_prefix("FSM_MCP", 8790, "t:lecture", &["t:lecture"]).unwrap();
+        let m = filestore_mount(&env).unwrap();
+        assert_eq!(m.etat_path, "/opt/t/oauth/etat.json");
+        assert!(m.expected_resource.is_none());
+        std::env::set_var(
+            "FSM_MCP_OAUTH_EXPECTED_RESOURCE",
+            "https://mymcps.example/t/mcp",
+        );
+        let env = from_prefix("FSM_MCP", 8790, "t:lecture", &["t:lecture"]).unwrap();
+        let m = filestore_mount(&env).unwrap();
+        assert_eq!(
+            m.expected_resource.as_deref(),
+            Some("https://mymcps.example/t/mcp")
+        );
+        for v in [
+            "FSM_MCP_ISSUER",
+            "FSM_MCP_UPSTREAM",
+            "FSM_MCP_OAUTH_ETAT",
+            "FSM_MCP_OAUTH_EXPECTED_RESOURCE",
         ] {
             std::env::remove_var(v);
         }

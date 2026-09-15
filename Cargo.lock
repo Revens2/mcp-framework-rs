@@ -1048,7 +1048,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "mcp-auth"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1069,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rmcp",
  "serde",
@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-gateway"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "bytes",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-http"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "bytes",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-observe"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "http",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "minimal-gateway"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "mcp-auth",
@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "minimal-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "mcp-core",

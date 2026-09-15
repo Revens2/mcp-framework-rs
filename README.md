@@ -16,6 +16,9 @@ Built on `rmcp =3.3.0` (pin exact) + `axum` + `tokio` + `tower`.
   JWT : `mcp-auth::jwt` (parité `activity-mcp/oauth.py` : HS256, `iss`/`aud`/
   `exp` exigés, `scope`/`scp`, secret ≥ 32, coexistence via
   `BearerState::with_jwt`).
+  Pont transition : `mcp-auth::filestore` (résolveur READ-ONLY d'`etat.json`
+  Python — sessions existantes sans re-consentement, jamais de cache,
+  jamais d'écriture, fail-closed ; `resource` optionnel parité vault).
 - `mcp-observe` — tracing JSON, redaction des secrets, correlation IDs.
   Règle d'or : aucun `Authorization` ne doit atteindre les logs.
 - `mcp-gateway` — bridge client/upstream, routeur gateway, **testkit de
@@ -35,7 +38,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-54 tests verts (dont JWT HS256 positifs/négatifs/contractuels). Smoke test :
+67 tests verts (dont JWT HS256 et pont fichier OAuth positifs/négatifs/contractuels). Smoke test :
 
 ```sh
 minimal-server --http 127.0.0.1:18080 &
