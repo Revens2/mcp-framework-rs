@@ -1,0 +1,21 @@
+[package]
+name = "mcp-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "HTTP layer for MCP servers: health, hardening, proxy primitives"
+
+[dependencies]
+mcp-core.workspace = true
+mcp-observe.workspace = true
+axum.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+tracing.workspace = true

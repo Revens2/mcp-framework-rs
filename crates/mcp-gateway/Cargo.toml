@@ -1,0 +1,27 @@
+[package]
+name = "mcp-gateway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Transparent OAuth gateway for MCP upstreams + contract testkit"
+
+[dependencies]
+mcp-core.workspace = true
+mcp-http.workspace = true
+mcp-auth.workspace = true
+mcp-observe.workspace = true
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+futures-util.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+tower.workspace = true

@@ -1,0 +1,65 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mcp-core",
+    "crates/mcp-http",
+    "crates/mcp-auth",
+    "crates/mcp-observe",
+    "crates/mcp-gateway",
+    "examples/minimal-server",
+    "examples/minimal-gateway",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Revens2/mcp-framework-rs"
+
+[workspace.dependencies]
+rmcp = { version = "=3.3.0", features = [
+    "server",
+    "transport-io",
+    "transport-streamable-http-server",
+    "server-side-http",
+    "schemars",
+    "macros",
+] }
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["macros"] }
+tower = { version = "0.5", features = ["full"] }
+tower-http = { version = "0.6", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls-manual-roots"] }
+thiserror = "2"
+jsonwebtoken = "9"
+oauth2 = "5"
+url = "2"
+pbkdf2 = "0.12"
+sha2 = "0.10"
+rand = "0.8"
+zeroize = { version = "1", features = ["derive"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+futures-util = "0.3"
+async-trait = "0.1"
+mime = "0.3"
+
+mcp-core = { path = "crates/mcp-core", version = "0.1.0" }
+mcp-http = { path = "crates/mcp-http", version = "0.1.0" }
+mcp-auth = { path = "crates/mcp-auth", version = "0.1.0" }
+mcp-observe = { path = "crates/mcp-observe", version = "0.1.0" }
+mcp-gateway = { path = "crates/mcp-gateway", version = "0.1.0" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+strip = true

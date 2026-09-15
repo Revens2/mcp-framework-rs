@@ -1,0 +1,24 @@
+[package]
+name = "minimal-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Example: native MCP server (stdio + streamable HTTP) on mcp-framework-rs"
+publish = false
+
+[[bin]]
+name = "minimal-server"
+path = "src/main.rs"
+
+[dependencies]
+mcp-core.workspace = true
+mcp-http.workspace = true
+mcp-observe.workspace = true
+rmcp.workspace = true
+tokio.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+tracing.workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "minimal-gateway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Example: transparent OAuth gateway on mcp-framework-rs"
+publish = false
+
+[[bin]]
+name = "minimal-gateway"
+path = "src/main.rs"
+
+[dependencies]
+mcp-core.workspace = true
+mcp-http.workspace = true
+mcp-gateway.workspace = true
+mcp-auth.workspace = true
+mcp-observe.workspace = true
+tokio.workspace = true
+axum.workspace = true
+tracing.workspace = true

@@ -1,0 +1,170 @@
+//! Assemblage d'une passerelle complète.
+//!
+//! Composition calquée sur `app.construire_application` (Python) :
+//! santé + métadonnées RFC 8414/9728 + routes OAuth + page de consentement +
+//! `/mcp` (Bearer requis puis politique puis proxy) + 404 fourre-tout.
+
+use std::sync::Arc;
+
+use axum::{middleware, routing::get, Router};
+
+use mcp_auth::{
+    bearer::{bearer_middleware, BearerState, StaticBearer},
+    oauth::{auth_router, protected_resource_router, MemoryStore, OAuthConfig, OAuthState},
+    policy::ToolPolicy,
+};
+use mcp_http::{hardening, health};
+
+use crate::proxy::{mcp_handler, McpState, ProxyMcp};
+
+/// Paramètres d'assemblage (le métier — politique, portées — reste au dépôt appelant).
+pub struct GatewaySpec {
+    pub service: String,
+    pub required_scopes: Vec<String>,
+    pub policy: Arc<dyn ToolPolicy>,
+    pub oauth: OAuthConfig,
+    pub static_token: String,
+    pub static_token_scopes: Vec<String>,
+    pub static_client_id: String,
+    pub upstream: String,
+    pub max_body_bytes: usize,
+    /// Chemins PRM supplémentaires (passerelle derrière nginx à chemins publics).
+    pub prm_alias_paths: Vec<String>,
+}
+
+/// Construit le routeur complet de la passerelle.
+pub fn build_gateway(spec: GatewaySpec) -> Result<Router, mcp_core::error::Error> {
+    let store = Arc::new(MemoryStore::default());
+    let oauth_state = OAuthState {
+        config: Arc::new(spec.oauth.clone()),
+        store: Arc::clone(&store),
+    };
+    let resource_metadata_url = format!(
+        "{}/.well-known/oauth-protected-resource",
+        spec.oauth.issuer.trim_end_matches('/')
+    );
+    let bearer_state = BearerState::new(
+        StaticBearer::new(
+            &spec.static_token,
+            &spec.static_client_id,
+            &spec.static_token_scopes,
+        ),
+        store,
+        spec.required_scopes.clone(),
+        resource_metadata_url,
+    );
+
+    let mcp_state = McpState {
+        proxy: ProxyMcp::new(&spec.upstream)?,
+        policy: spec.policy,
+    };
+
+    // `/mcp` : Bearer d'abord, puis politique + proxy.
+    let mcp_route = Router::new()
+        .route(
+            "/mcp",
+            get(mcp_handler)
+                .post(mcp_handler)
+                .delete(mcp_handler)
+                .route_layer(middleware::from_fn_with_state(
+                    bearer_state,
+                    bearer_middleware::<MemoryStore>,
+                )),
+        )
+        .with_state(mcp_state);
+
+    let app = Router::new()
+        .merge(health::router(&spec.service, "/mcp"))
+        .merge(auth_router(oauth_state.clone()))
+        .merge(protected_resource_router(
+            oauth_state,
+            &spec
+                .prm_alias_paths
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        ))
+        .merge(mcp_route);
+
+    Ok(hardening::harden(app, spec.max_body_bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use mcp_auth::policy::{TablePolicy, ToolClass};
+    use tower::ServiceExt;
+
+    fn test_spec() -> GatewaySpec {
+        GatewaySpec {
+            service: "test-gateway".to_string(),
+            required_scopes: vec!["t:lecture".to_string()],
+            policy: Arc::new(TablePolicy::new(
+                "t:lecture",
+                "t:ecriture",
+                &[("ping", ToolClass::Read)],
+            )),
+            oauth: OAuthConfig {
+                issuer: "https://gw.example/oauth/t".to_string(),
+                resource_url: "https://gw.example/t/mcp".to_string(),
+                resource_name: "T".to_string(),
+                default_scope: "t:lecture".to_string(),
+                valid_scopes: vec!["t:lecture".to_string(), "t:ecriture".to_string()],
+                extra_submit_scopes: vec![],
+                consent_hash: "pbkdf2:1:00:00".to_string(),
+                static_client_id: "t-cli".to_string(),
+            },
+            static_token: "x".repeat(32),
+            static_token_scopes: vec!["t:lecture".to_string()],
+            static_client_id: "t-cli".to_string(),
+            upstream: "http://127.0.0.1:9".to_string(),
+            max_body_bytes: 1024 * 1024,
+            prm_alias_paths: vec!["/.well-known/oauth-protected-resource/t/mcp".to_string()],
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_requires_bearer() {
+        let app = build_gateway(test_spec()).unwrap();
+        let res = app
+            .oneshot(Request::post("/mcp").body(Body::from("{}")).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert!(res.headers().contains_key("www-authenticate"));
+    }
+
+    #[tokio::test]
+    async fn unknown_path_is_404() {
+        let app = build_gateway(test_spec()).unwrap();
+        let res = app
+            .oneshot(Request::get("/admin").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn policy_refuses_unknown_tool_locally() {
+        // Upstream injoignable mais le refus local arrive AVANT tout envoi.
+        let app = build_gateway(test_spec()).unwrap();
+        let body = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"outil-x"}}"#;
+        let res = app
+            .oneshot(
+                Request::post("/mcp")
+                    .header("authorization", format!("Bearer {}", "x".repeat(32)))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["id"], 7);
+        assert_eq!(v["error"]["code"], -32000);
+    }
+}

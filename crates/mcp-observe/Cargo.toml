@@ -1,0 +1,15 @@
+[package]
+name = "mcp-observe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Observability for MCP servers: tracing, redaction, request IDs"
+
+[dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
+mcp-core.workspace = true
+axum.workspace = true
+http.workspace = true
+uuid.workspace = true
