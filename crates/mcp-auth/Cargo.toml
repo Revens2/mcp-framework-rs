@@ -20,6 +20,11 @@ rand.workspace = true
 zeroize.workspace = true
 url.workspace = true
 async-trait.workspace = true
+jsonwebtoken.workspace = true
+
+[features]
+default = []
+test-utils = []
 
 [dev-dependencies]
 tokio.workspace = true

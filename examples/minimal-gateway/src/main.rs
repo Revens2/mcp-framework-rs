@@ -2,7 +2,10 @@
 //!
 //! Variables : `DEMO_MCP_ISSUER=https://gw.example/oauth/demo`,
 //! `DEMO_MCP_UPSTREAM=http://127.0.0.1:3000`, `DEMO_MCP_PORT=8790`,
-//! `DEMO_MCP_TOKEN` (optionnel, ≥ 32 caractères), `DEMO_MCP_CONSENT_HASH`.
+//! `DEMO_MCP_TOKEN` (optionnel, ≥ 32 caractères), `DEMO_MCP_CONSENT_HASH`,
+//! `DEMO_MCP_JWT_SECRET` (vide = JWT désactivé, sinon ≥ 32),
+//! `DEMO_MCP_JWT_ISSUER` (défaut = issuer),
+//! `DEMO_MCP_JWT_AUDIENCE` (vide = JWT désactivé).
 //!
 //! ```sh
 //! DEMO_MCP_ISSUER=https://gw.example/oauth/demo DEMO_MCP_UPSTREAM=http://127.0.0.1:3000 \
@@ -37,6 +40,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ],
     ));
 
+    let jwt = mcp_gateway::config::jwt_config(&env);
+    let port = env.port;
     let spec = GatewaySpec {
         service: "demo-gateway".to_string(),
         required_scopes: vec!["demo:lecture".to_string()],
@@ -58,8 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_body_bytes: mcp_http::hardening::DEFAULT_MAX_BODY_BYTES,
         prm_alias_paths: vec!["/.well-known/oauth-protected-resource/demo/mcp".to_string()],
     };
-    let port = env.port;
-    let app = mcp_gateway::router::build_gateway(spec)?;
+    let app = mcp_gateway::router::build_gateway_with_jwt(spec, jwt)?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     tracing::info!(port, "demo-gateway prete (boucle locale uniquement)");
     axum::serve(listener, app)

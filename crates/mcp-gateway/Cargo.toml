@@ -25,3 +25,4 @@ futures-util.workspace = true
 [dev-dependencies]
 tokio.workspace = true
 tower.workspace = true
+jsonwebtoken.workspace = true

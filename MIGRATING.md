@@ -54,3 +54,35 @@ détectés) : **diff contrat zéro exigé** avant bascule.
   jamais par littéral struct.
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test --workspace` doivent rester verts.
+
+## 5. Migrer v0.1.0 → v0.2.0 (JWT HS256, parité activity-mcp)
+
+Compatible ascendant : sans changement, le comportement est v0.1
+(JWT désactivé, opaque + statique seuls).
+
+1. Monter la dépendance à `version = "0.2.0"` (ou `rev`/`tag v0.2.0`).
+2. Optionnel — activer JWT HS256 (parité `activity-mcp/oauth.py`) :
+   ```rust
+   let jwt = mcp_gateway::config::jwt_config(&env); // None = désactivé
+   let app = mcp_gateway::router::build_gateway_with_jwt(spec, jwt)?;
+   ```
+   ou bas niveau :
+   ```rust
+   let verifier = mcp_auth::jwt::JwtVerifier::new(&mcp_auth::jwt::JwtConfig {
+       secret: secret.clone(), issuer: iss.into(), audience: aud.into(),
+   })?; // Err si secret non vide < 32 (fail-closed)
+   let state = mcp_auth::bearer::BearerState::with_jwt(static_bearer, store, Some(verifier), scopes, prm_url);
+   ```
+   Variables : `<P>_JWT_SECRET` (vide = désactivé, sinon ≥ 32),
+   `<P>_JWT_ISSUER` (défaut = `<P>_ISSUER`),
+   `<P>_JWT_AUDIENCE` (vide = désactivé). Secret en fichier 600,
+   jamais en log (le framework ne journalise ni secret ni jeton).
+3. Changements à anticiper (parité Python, fail-closed inchangé) :
+   - 401 : challenge + corps JSON (voir CHANGELOG) — mettre à jour les
+     assertions exactes si vous compariez l'ancien format.
+   - PRM : `bearer_methods_supported: ["header"]` ajouté.
+   - AS : `token_endpoint_auth_methods_supported` inclut désormais `none`.
+   - JWT valide + portée insuffisante = 403 (Python historique = 401 ;
+     les deux refusent, 403 est plus précis).
+4. Vérifier : `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+   `cargo test --workspace`, diff contrat zéro canary vs prod, 401 fail-closed.

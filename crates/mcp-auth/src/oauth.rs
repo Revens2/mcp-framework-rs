@@ -276,6 +276,13 @@ pub struct OAuthState {
 // ---------------------------------------------------------------------------
 
 /// Document RFC 8414 (serveur d'autorisation).
+///
+/// Parité `activity-mcp/oauth.py::authorization_server` : méthodes
+/// `["none", "client_secret_post", "client_secret_basic"]` (clients publics
+/// PKCE + confidentiels). Les gateways Python historiques via SDK annoncent
+/// parfois uniquement `["client_secret_post", "client_secret_basic"]`
+/// (sans `none`) ; annoncer `none` en plus est permissif et requis par les
+/// connecteurs PKCE publics — divergence documentée, fail-open exclu.
 pub fn authorization_server_metadata(config: &OAuthConfig) -> serde_json::Value {
     let iss = config.issuer.trim_end_matches('/');
     serde_json::json!({
@@ -287,17 +294,21 @@ pub fn authorization_server_metadata(config: &OAuthConfig) -> serde_json::Value 
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["none"],
+        "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
         "scopes_supported": config.valid_scopes,
     })
 }
 
 /// Document RFC 9728 (ressource protégée).
+///
+/// Parité Python (`protected_resource`) : inclut `bearer_methods_supported`
+/// `["header"]` (seul mode supporté, jamais query) + `resource_name`.
 pub fn protected_resource_metadata(config: &OAuthConfig) -> serde_json::Value {
     serde_json::json!({
         "resource": config.resource_url,
         "authorization_servers": [config.issuer.trim_end_matches('/')],
         "scopes_supported": config.valid_scopes,
+        "bearer_methods_supported": ["header"],
         "resource_name": config.resource_name,
     })
 }
@@ -692,8 +703,55 @@ mod tests {
             .as_array()
             .unwrap()
             .contains(&serde_json::json!("S256")));
+        // Parité activity-mcp/oauth.py (v0.2.0).
+        let methods = as_meta["token_endpoint_auth_methods_supported"]
+            .as_array()
+            .unwrap();
+        for m in ["none", "client_secret_post", "client_secret_basic"] {
+            assert!(methods.contains(&serde_json::json!(m)), "{methods:?}");
+        }
         let prm = protected_resource_metadata(&cfg);
         assert_eq!(prm["resource"], "https://mymcps.example/calendar/mcp");
+        assert_eq!(
+            prm["bearer_methods_supported"],
+            serde_json::json!(["header"])
+        );
+        assert!(prm.get("resource_name").is_some());
+    }
+
+    #[test]
+    fn metadata_parity_activity_vectors() {
+        // Vecteurs contractuels issus de `activity-mcp/oauth.py` (ISSUER/RESOURCE).
+        let cfg = OAuthConfig {
+            issuer: "https://mymcps.example/oauth/activity".to_string(),
+            resource_url: "https://mymcps.example/activity/mcp".to_string(),
+            resource_name: "ActivityWatch lecture seule (tracker personnel)".to_string(),
+            default_scope: "activity:read".to_string(),
+            valid_scopes: vec!["activity:read".to_string()],
+            extra_submit_scopes: vec![],
+            consent_hash: crate::consent::hash_phrase("phrase-test"),
+            static_client_id: "activity-mcp-cli-statique".to_string(),
+        };
+        let prm = protected_resource_metadata(&cfg);
+        assert_eq!(prm["resource"], "https://mymcps.example/activity/mcp");
+        assert_eq!(
+            prm["authorization_servers"],
+            serde_json::json!(["https://mymcps.example/oauth/activity"])
+        );
+        assert_eq!(
+            prm["scopes_supported"],
+            serde_json::json!(["activity:read"])
+        );
+        assert_eq!(
+            prm["bearer_methods_supported"],
+            serde_json::json!(["header"])
+        );
+        let as_meta = authorization_server_metadata(&cfg);
+        assert_eq!(as_meta["issuer"], "https://mymcps.example/oauth/activity");
+        assert_eq!(
+            as_meta["authorization_endpoint"],
+            "https://mymcps.example/oauth/activity/authorize"
+        );
     }
 
     #[test]

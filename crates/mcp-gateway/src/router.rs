@@ -10,6 +10,7 @@ use axum::{middleware, routing::get, Router};
 
 use mcp_auth::{
     bearer::{bearer_middleware, BearerState, StaticBearer},
+    jwt::{JwtConfig, JwtVerifier},
     oauth::{auth_router, protected_resource_router, MemoryStore, OAuthConfig, OAuthState},
     policy::ToolPolicy,
 };
@@ -32,8 +33,18 @@ pub struct GatewaySpec {
     pub prm_alias_paths: Vec<String>,
 }
 
-/// Construit le routeur complet de la passerelle.
+/// Construit le routeur complet de la passerelle (sans JWT, comportement v0.1).
 pub fn build_gateway(spec: GatewaySpec) -> Result<Router, mcp_core::error::Error> {
+    build_gateway_with_jwt(spec, None)
+}
+
+/// Construit le routeur avec JWT HS256 optionnel (coexistence).
+/// `jwt` = `None` ou désactivé → strictement identique à [`build_gateway`].
+/// Erreur fail-closed si JWT activé avec secret trop court.
+pub fn build_gateway_with_jwt(
+    spec: GatewaySpec,
+    jwt: Option<JwtConfig>,
+) -> Result<Router, mcp_core::error::Error> {
     let store = Arc::new(MemoryStore::default());
     let oauth_state = OAuthState {
         config: Arc::new(spec.oauth.clone()),
@@ -43,13 +54,21 @@ pub fn build_gateway(spec: GatewaySpec) -> Result<Router, mcp_core::error::Error
         "{}/.well-known/oauth-protected-resource",
         spec.oauth.issuer.trim_end_matches('/')
     );
-    let bearer_state = BearerState::new(
+    let verifier = match jwt {
+        None => None,
+        Some(cfg) => Some(
+            JwtVerifier::new(&cfg)
+                .map_err(|e| mcp_core::error::Error::Config(format!("JWT invalide : {e}")))?,
+        ),
+    };
+    let bearer_state = BearerState::with_jwt(
         StaticBearer::new(
             &spec.static_token,
             &spec.static_client_id,
             &spec.static_token_scopes,
         ),
         store,
+        verifier,
         spec.required_scopes.clone(),
         resource_metadata_url,
     );
@@ -134,6 +153,67 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
         assert!(res.headers().contains_key("www-authenticate"));
+    }
+
+    #[tokio::test]
+    async fn jwt_short_secret_is_fail_closed() {
+        let r = build_gateway_with_jwt(
+            test_spec(),
+            Some(JwtConfig {
+                secret: "trop-court".to_string(),
+                issuer: "https://gw.example/oauth/t".to_string(),
+                audience: "https://gw.example/t/mcp".to_string(),
+            }),
+        );
+        assert!(r.is_err());
+    }
+
+    #[tokio::test]
+    async fn jwt_valid_token_passes_bearer() {
+        // Secret 100 % synthétique.
+        let secret = "synthetique-gateway-test-0123456789ab";
+        let app = build_gateway_with_jwt(
+            test_spec(),
+            Some(JwtConfig {
+                secret: secret.to_string(),
+                issuer: "https://gw.example/oauth/t".to_string(),
+                audience: "https://gw.example/t/mcp".to_string(),
+            }),
+        )
+        .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let claims = serde_json::json!({
+            "iss": "https://gw.example/oauth/t",
+            "aud": "https://gw.example/t/mcp",
+            "scope": "t:lecture",
+            "iat": now, "exp": now + 3600,
+        });
+        let tok = jsonwebtoken::encode(
+            &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()),
+        )
+        .unwrap();
+        let res = app
+            .oneshot(
+                Request::post("/mcp")
+                    .header("authorization", format!("Bearer {tok}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"outil-x"}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // Politique : outil inconnu -> refus local -32000 (auth OK, pas 401/403).
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["code"], -32000);
     }
 
     #[tokio::test]
