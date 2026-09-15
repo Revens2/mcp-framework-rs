@@ -106,8 +106,10 @@ et accepte les sessions existantes via ce pont READ-ONLY.
    let app = mcp_gateway::router::build_gateway_with_jwt_and_filestore(spec, jwt, mount)?;
    ```
    Variables : `<P>_OAUTH_ETAT` (chemin absolu `etat.json`, vide = désactivé),
-   `<P>_OAUTH_EXPECTED_RESOURCE` (vide = aucun contrôle, parité passerelles ;
-   posé = exige `resource` égale, parité vault).
+   `<P>_OAUTH_EXPECTED_RESOURCE` (vide = aucun contrôle, parité observée des
+   6 services — `validate_token_resource` n'est posé nulle part côté Python,
+   donc aucun contrôle effectif ; posé = exige `resource` égale, opt-in
+   strict pour un futur durcissement).
 3. Règles d'exploitation (obligatoires) :
    - le binaire Rust tourne sous le MÊME utilisateur UNIX que le Python
      (fichiers `0600`) — sinon fail-closed (401 partout), jamais contourné ;

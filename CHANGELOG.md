@@ -24,9 +24,12 @@ versionnage SemVer.
   la requête suivante) ; jamais d'écriture (ni `etat.json`, ni `.lock`) ;
   fail-closed (absent/corrompu/incohérent = 401) ; aucun jeton en log
   (`Debug` redacté, aucun jeton stocké).
-- `resource` : les 5 passerelles Python ne contrôlent rien
-  (`BearerAuthBackend` sans `resource_server_url`) → `expected_resource`
-  vide ; seul le vault exige l'égalité (parité `AuthSettings`).
+- `resource` : aucun des 6 services Python ne contrôle `resource` en pratique
+  (les 5 passerelles montent `BearerAuthBackend` sans `resource_server_url` ;
+  le vault pose `resource_server_url` mais pas `validate_token_resource`, donc
+  le SDK transmet `None` — constaté sur le SDK installé + interop live).
+  `expected_resource` reste un opt-in strict (testé) pour un futur
+  durcissement, désactivé par défaut partout.
 - Les jetons opaques n'embarquent ni `iss` ni `aud` : l'isolation par service
   vient du chemin `etat.json` configuré par service.
 
