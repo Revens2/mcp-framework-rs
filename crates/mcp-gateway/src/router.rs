@@ -25,9 +25,8 @@ use crate::proxy::{mcp_handler, McpState, ProxyMcp};
 /// `https://host/.well-known/oauth-protected-resource/browser/mcp`.
 /// The issuer path must never be used here.
 fn resource_metadata_url(resource_url: &str) -> Result<String, mcp_core::error::Error> {
-    let parsed = url::Url::parse(resource_url).map_err(|e| {
-        mcp_core::error::Error::Config(format!("resource_url invalide: {e}"))
-    })?;
+    let parsed = reqwest::Url::parse(resource_url)
+        .map_err(|e| mcp_core::error::Error::Config(format!("resource_url invalide: {e}")))?;
     if parsed.scheme() != "https" || parsed.query().is_some() || parsed.fragment().is_some() {
         return Err(mcp_core::error::Error::Config(
             "resource_url doit etre HTTPS, sans query ni fragment".to_string(),
