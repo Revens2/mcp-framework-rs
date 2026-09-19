@@ -19,6 +19,31 @@ use mcp_http::{hardening, health};
 
 use crate::proxy::{mcp_handler, McpState, ProxyMcp};
 
+/// RFC 9728 well-known URL for a protected resource.
+///
+/// For resource `https://host/browser/mcp`, discovery lives at
+/// `https://host/.well-known/oauth-protected-resource/browser/mcp`.
+/// The issuer path must never be used here.
+fn resource_metadata_url(resource_url: &str) -> Result<String, mcp_core::error::Error> {
+    let parsed = url::Url::parse(resource_url).map_err(|e| {
+        mcp_core::error::Error::Config(format!("resource_url invalide: {e}"))
+    })?;
+    if parsed.scheme() != "https" || parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(mcp_core::error::Error::Config(
+            "resource_url doit etre HTTPS, sans query ni fragment".to_string(),
+        ));
+    }
+    let origin = parsed.origin().ascii_serialization();
+    let path = parsed.path().trim_matches('/');
+    if path.is_empty() {
+        Ok(format!("{origin}/.well-known/oauth-protected-resource"))
+    } else {
+        Ok(format!(
+            "{origin}/.well-known/oauth-protected-resource/{path}"
+        ))
+    }
+}
+
 /// Paramètres d'assemblage (le métier — politique, portées — reste au dépôt appelant).
 pub struct GatewaySpec {
     pub service: String,
@@ -102,10 +127,7 @@ fn build_gateway_full(
         config: Arc::new(spec.oauth.clone()),
         store,
     };
-    let resource_metadata_url = format!(
-        "{}/.well-known/oauth-protected-resource",
-        spec.oauth.issuer.trim_end_matches('/')
-    );
+    let resource_metadata_url = resource_metadata_url(&spec.oauth.resource_url)?;
     let verifier = match jwt {
         None => None,
         Some(cfg) => Some(
@@ -204,7 +226,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-        assert!(res.headers().contains_key("www-authenticate"));
+        let challenge = res
+            .headers()
+            .get("www-authenticate")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(challenge.contains(
+            "resource_metadata=\"https://gw.example/.well-known/oauth-protected-resource/t/mcp\""
+        ));
+    }
+
+    #[test]
+    fn rfc9728_url_derives_from_resource_not_issuer() {
+        assert_eq!(
+            resource_metadata_url("https://mymcps.example/browser/mcp").unwrap(),
+            "https://mymcps.example/.well-known/oauth-protected-resource/browser/mcp"
+        );
+        assert_eq!(
+            resource_metadata_url("https://mymcps.example/").unwrap(),
+            "https://mymcps.example/.well-known/oauth-protected-resource"
+        );
+        assert!(resource_metadata_url("http://mymcps.example/browser/mcp").is_err());
+        assert!(resource_metadata_url("https://mymcps.example/browser/mcp?x=1").is_err());
     }
 
     #[tokio::test]
