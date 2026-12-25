@@ -1,7 +1,7 @@
 # mcp-framework-rs
 Reusable Rust framework/runtime for shared MCP server concerns: transport, auth, observability, lifecycle, compatibility and migration tooling.
 
-Built on `rmcp =3.3.0` (pin exact) + `axum` + `tokio` + `tower`.
+Built on `rmcp =3.17.0` (pin exact) + `axum` + `tokio` + `tower`.
 
 ## Crates
 

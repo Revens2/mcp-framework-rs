@@ -18,7 +18,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/Revens2/mcp-framework-rs"
 
 [workspace.dependencies]
-rmcp = { version = "=3.3.0", features = [
+rmcp = { version = "=3.17.0", features = [
     "server",
     "transport-io",
     "transport-streamable-http-server",
@@ -38,7 +38,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4", "v7"] }
 reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls-manual-roots"] }
 thiserror = "2"
-jsonwebtoken = "9"
+jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
 oauth2 = "5"
 url = "2"
 pbkdf2 = "0.12"

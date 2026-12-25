@@ -3,6 +3,14 @@
 Tout changement notable est documenté ici. Format inspiré de Keep a Changelog,
 versionnage SemVer.
 
+## [Non publié]
+
+### Sécurité
+- `rmcp` 3.3.0 → 3.17.0 : corrige RUSTSEC-2026-0461 (cache de schémas sans limite
+  dans le transport HTTP, déni de service), 0457 et 0462.
+- `jsonwebtoken` 9 → 10 (moteur `aws_lc_rs`, sans la caisse `rsa`, vulnérable).
+  Compiler sous Windows sans NASM : `AWS_LC_SYS_PREBUILT_NASM=1`.
+
 ## [0.3.0] - 2026-09-15
 
 ### Ajouté

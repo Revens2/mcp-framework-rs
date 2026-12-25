@@ -11,7 +11,7 @@ use std::sync::Arc;
 use mcp_core::protocol;
 use rmcp::{
     handler::server::wrapper::Parameters,
-    model::{ProtocolVersion, ServerCapabilities, ServerInfo},
+    model::{ProtocolVersion, ServerCapabilities, ServerConfig},
     service::ServiceExt,
     tool, tool_handler, tool_router,
     transport::{io::stdio, streamable_http_server::tower::StreamableHttpService},
@@ -40,7 +40,7 @@ impl MinimalServer {
 
 #[tool_handler]
 impl ServerHandler for MinimalServer {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         let mut capabilities = ServerCapabilities::builder().enable_tools().build();
         if let Some(tools) = capabilities.tools.as_mut() {
             tools.list_changed = Some(false);
