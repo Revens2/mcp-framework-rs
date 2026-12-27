@@ -1,0 +1,7 @@
+# gitleaks : faux positifs vérifiés le 2026-12-27
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Jetons et secrets synthétiques des tests unitaires"
+paths = ['''^crates/mcp-auth/src/bearer\.rs$''']
